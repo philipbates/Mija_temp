@@ -1,73 +1,77 @@
-#Overview
+# Mija Thermometer Project
 
-I have some mija thermometers and I'm trying to get them to communicate over bluetooth and show me a 2D temperature map, and historical temperature graphs. 
+I have several Mija thermometers and want to communicate with them over Bluetooth, display a 2D temperature map, and create historical temperature graphs.
 
-I've managed to extract the bluetooth keys/tokens using Xiaomi Cloud Tokens Extractor by Piotr Machowski
+I previously tried setting this up but did not document the process clearly. This is a fresh attempt.
 
-I will try to flash one of the thermometers to know which ones work correctly
+## Firmware Resources
 
-I need to properly set up an environment.
+- [atc1441 ATC_MiThermometer](https://github.com/atc1441/atc_MiThermometer) — the main firmware resource; it also includes a web-based flashing tool.
+- [PVVX ATC_MiThermometer](https://github.com/pvvx/ATC_MiThermometer) — a different firmware version with potentially better power management.
+- [PVVX Telink Mi Flasher](https://pvvx.github.io/ATC_MiThermometer/TelinkMiFlasher.html)
+- [atc1441 firmware releases](https://github.com/atc1441/ATC_MiThermometer/releases)
 
-Clearly I tried before, bit messy, looking back I have no idea what I did. Let's start again
+## Bluetooth Keys and Tokens
 
-https://github.com/atc1441/atc_MiThermometer - this is the good site for the firmware update
-In fact, he even has a web tool for flashing
-https://github.com/pvvx/ATC_MiThermometer - this is a different firmware version that seems to have better power management or something 
+I extracted the Bluetooth keys and tokens with Xiaomi Cloud Tokens Extractor by Piotr Machowski.
 
-I want to find what the actual model/version is to get clear instructions. 
+Example extractor output:
 
-Here is one output from the token extractor. 
-   ---------
-   NAME:     Temperature & humidity sensor
-   ID:       blt.4.1ltovc365gk00
-   BLE KEY:  xxxxxxx
-   MAC:      A4:C1:38:69:01:81
-   TOKEN:    xxxxxxxx
-   MODEL:    miaomiaoce.sensor_ht.t2
-   ---------
+```text
+NAME:     Temperature & humidity sensor
+ID:       blt.4.1ltovc365gk00
+BLE KEY:  xxxxxxx
+MAC:      A4:C1:38:69:01:81
+TOKEN:    xxxxxxxx
+MODEL:    miaomiaoce.sensor_ht.t2
+```
 
-Not sure that defines which firmware version I have. 
+It is not clear whether this model name identifies the installed firmware version.
 
-Trying the following:
-go here: https://pvvx.github.io/ATC_MiThermometer/TelinkMiFlasher.html
-Status: 'LYWSD03MMC HW:B1.6' connected, you can now Do the Activation to either get the Token or flash a new Firmware
-If you wait a bit, you get the temp data and can see if it is the right one (for instance, by putting one in your pocket so it goes to 25+ degrees on a cold day). Otherwise just pull the battery on the others. 
+The required ID and key were found by trial and error after extracting the values. The second entry in the extracted list was successful.
 
+## Flashing Notes
 
-I need the id and the key. 
-Found by trial and error after extraction using the other tool. - 2nd one in the list
+### Initial Test
 
-Flashed straight to v59 - hope this is ok. So far the screen is still on. 
+1. Open the PVVX Telink Mi Flasher.
+2. Confirm the connection reports:
 
-After flash, screen stays on (but is frozen)
-After maybe 1min it goes to all black LCDs
-Leaving it 1min extra to see if it is ok 
+   ```text
+   LYWSD03MMC HW:B1.6
+   ```
 
-Battery out/in - immediate reboot
-Still on original firmware
+3. Use **Activation** to obtain the token or flash new firmware.
+4. Wait for temperature data and verify that the correct sensor is selected. One test is to warm a sensor in a pocket until it reports temperatures above 25 °C. Alternatively, remove the battery from the other sensors.
 
-Statement that some BL1.6 versions have problems, try ATC_48 or _55 first. Ok
+### Firmware Attempts
 
-Re-tried. Unsuccessful. 
+- Flashing directly to version 59 kept the LCD screen on.
+- After flashing, the screen remained frozen for about one minute, then became blank.
+- Removing and reinserting the battery caused an immediate reboot, but the original firmware returned.
+- Some B1.6 hardware versions have flashing problems. The recommendation is to try ATC_48 or ATC_55 first.
+- The ATC_48 and ATC_55 retries were unsuccessful.
 
-Tried flashing with https://github.com/atc1441/ATC_MiThermometer/releases release 86
+### Successful Firmware Process
 
-FLashed - LCD remains on, no blink. Wait 1min, pull battery, no LCD
-Search for bluetooth devices - will be there as an ATC.... named device
-Reconnect - the telink will tell you to go to another page to flash again
-Download ATC_59 and then flash to that. 
-Works!
+1. Flash with release 86 from the atc1441 firmware releases.
+2. The LCD remains on with no blink. After about one minute, remove the battery and confirm that the LCD turns off.
+3. Search for Bluetooth devices. The sensor should appear as an `ATC...` device.
+4. Reconnect and use the Telink flasher as prompted to open another flashing page.
+5. Download and flash ATC_59 firmware.
 
-Advertising type: PVVX (Custom) (or ATC1441) with encrypted beacon unchecked — transmits temperature, humidity, battery %, and battery mV in unencrypted 0x181A service data packets. 
-Advertising interval: 3000 ms — ensures your ESP32 catches packets reliably while keeping average current draw low.   
-Measure interval: 5 (15 s, since each step is 3 seconds) — indoor room temperatures change slowly, so sampling every ~15 seconds saves battery without losing resolution.   
+The version 59 firmware works successfully.
 
-RF TX Power: 0 dB (or +3 dB only if a sensor sits behind thick walls far from the ESP32).   
+## PVVX/ATC1441 Sensor Configuration
 
-
-Leave Recording averaging measurements to flash memory set to 0 (disabled)—unless you specifically need the sensor itself to store an offline historical log that you manually download over Bluetooth later - for the planned ESP32 online setup this is not needed.
-
-Save settings in flash: Click Save current settings in flash (or confirm Send Config writes to flash) so the configuration persists across battery changes.
+- **Advertising type:** PVVX (Custom) or ATC1441.
+- **Encrypted beacon:** Disabled.
+- **Data:** Temperature, humidity, battery percentage, and battery voltage are transmitted in unencrypted `0x181A` service data packets.
+- **Advertising interval:** 3000 ms. This balances reliable ESP32 reception with low average power use.
+- **Measure interval:** 5, equivalent to 15 seconds because each step is 3 seconds. This provides frequent enough indoor readings while saving battery.
+- **RF TX power:** 0 dB. Use +3 dB only if the sensor is behind thick walls or is otherwise far from the ESP32.
+- **Recording/averaging:** Set recording of averaged measurements to flash memory to `0` (disabled), unless offline historical logging is required. The planned ESP32 setup does not need local sensor logging.
+- **Persist settings:** Click **Save current settings in flash**, or confirm that **Send Config** writes the configuration to flash. This preserves the settings across battery changes.
 
 
 
