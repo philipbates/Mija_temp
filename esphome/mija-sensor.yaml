@@ -64,8 +64,8 @@ interval:
                   apikey: !secret supabase_publishable_key
                   Content-Type: application/json
                   Prefer: return=minimal
-                json:
-                  sensor: "salon"
-                  temp: !lambda 'return id(salon_temp).state;'
-                  hum: !lambda 'return id(salon_hum).state;'
-                  battery: !lambda 'return (int) id(salon_battery).state;'
+                json: !lambda |-
+                  root["sensor"] = "salon";
+                  root["temp"] = id(salon_temp).state;
+                  root["hum"] = id(salon_hum).state;
+                  root["battery"] = (int) id(salon_battery).state;

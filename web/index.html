@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mija temperatures</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/uplot@1.6.31/dist/uPlot.iife.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; background: #fafafa; }
+    .bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    button { padding: 6px 10px; border: 1px solid #888; border-radius: 6px; background: #fff; font-size: 14px; }
+    button.on { background: #333; color: #fff; }
+    #pan { width: 100%; margin: 8px 0; }
+    #status { font-size: 13px; color: #555; }
+  </style>
+</head>
+<body>
+  <div class="bar" id="datasets"></div>
+  <div class="bar" id="zooms"></div>
+  <div class="bar" id="metrics"></div>
+  <div id="chart"></div>
+  <input type="range" id="pan" min="0" max="1000" value="1000" aria-label="Scroll through time">
+  <p id="status"></p>
+  <script>
+    const DATASETS = { "2 d": "data/2d.json", "10 d": "data/10d.json", "30 d": "data/30d.json" };
+    const ZOOMS = { "6 h": 6 * 3600, "1 d": 86400, "2 d": 2 * 86400, "10 d": 10 * 86400, "All": Infinity };
+    const METRICS = { "Temperature": { key: "temp", unit: "°C" }, "Humidity": { key: "hum", unit: "%" } };
+    const COLORS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#42d4f4", "#f032e6", "#9a6324", "#800000"];
+    const CHART_HEIGHT = 380;
+
+    const state = { dataset: "2 d", zoom: "1 d", metric: "Temperature", pan: 1000 };
+    const cache = {};
+    let plot = null;
+    let times = [];
+
+    const $ = id => document.getElementById(id);
+
+    function drawButtons(containerId, options, current, onPick) {
+      const el = $(containerId);
+      el.innerHTML = "";
+      for (const label of Object.keys(options)) {
+        const b = document.createElement("button");
+        b.textContent = label;
+        if (label === current) b.className = "on";
+        b.onclick = () => onPick(label);
+        el.appendChild(b);
+      }
+    }
+
+    function drawControls() {
+      drawButtons("datasets", DATASETS, state.dataset, v => change({ dataset: v }));
+      drawButtons("zooms", ZOOMS, state.zoom, v => change({ zoom: v }));
+      drawButtons("metrics", METRICS, state.metric, v => change({ metric: v }));
+    }
+
+    function change(update) {
+      Object.assign(state, update, { pan: 1000 });
+      $("pan").value = 1000;
+      drawControls();
+      render();
+    }
+
+    async function getDataset(name) {
+      if (!cache[name]) cache[name] = await (await fetch(DATASETS[name])).json();
+      return cache[name];
+    }
+
+    // Pivot long rows into one column per sensor on a shared time axis (seconds).
+    function pivot(rows, key) {
+      const ts = [...new Set(rows.map(r => Date.parse(r.ts) / 1000))].sort((a, b) => a - b);
+      const index = new Map(ts.map((t, i) => [t, i]));
+      const sensors = [...new Set(rows.map(r => r.sensor))].sort();
+      const columns = sensors.map(() => new Array(ts.length).fill(null));
+      for (const r of rows) {
+        columns[sensors.indexOf(r.sensor)][index.get(Date.parse(r.ts) / 1000)] = r[key];
+      }
+      return { times: ts, sensors, data: [ts, ...columns] };
+    }
+
+    // Visible window: `span` seconds wide, positioned by pan (0 = oldest, 1000 = latest).
+    function viewRange(ts, span, pan) {
+      const first = ts[0], last = ts[ts.length - 1];
+      const width = Math.min(span, last - first);
+      const maxStart = last - width;
+      const min = first + (maxStart - first) * pan / 1000;
+      return { min, max: min + width };
+    }
+
+    async function render() {
+      const ds = await getDataset(state.dataset);
+      const metric = METRICS[state.metric];
+      const pivoted = pivot(ds.rows, metric.key);
+      times = pivoted.times;
+      $("status").textContent =
+        `Updated ${ds.generated} UTC · ${pivoted.sensors.length} sensors · ${ds.bucket_minutes}-min averages`;
+
+      const range = viewRange(times, ZOOMS[state.zoom], state.pan);
+      const opts = {
+        width: $("chart").clientWidth,
+        height: CHART_HEIGHT,
+        scales: { x: { time: true, min: range.min, max: range.max } },
+        axes: [{}, { label: metric.unit }],
+        series: [{}, ...pivoted.sensors.map((s, i) => ({
+          label: s, stroke: COLORS[i % COLORS.length], width: 1.5,
+        }))],
+        cursor: { drag: { x: true, y: false } },
+      };
+      if (plot) plot.destroy();
+      plot = new uPlot(opts, pivoted.data, $("chart"));
+    }
+
+    $("pan").oninput = e => {
+      state.pan = Number(e.target.value);
+      if (!plot) return;
+      const range = viewRange(times, ZOOMS[state.zoom], state.pan);
+      plot.setScale("x", { min: range.min, max: range.max });
+    };
+
+    window.addEventListener("resize", () => {
+      if (plot) plot.setSize({ width: $("chart").clientWidth, height: CHART_HEIGHT });
+    });
+
+    drawControls();
+    render();
+  </script>
+</body>
+</html>

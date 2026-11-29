@@ -73,6 +73,38 @@ The version 59 firmware works successfully.
 - **Recording/averaging:** Set recording of averaged measurements to flash memory to `0` (disabled), unless offline historical logging is required. The planned ESP32 setup does not need local sensor logging.
 - **Persist settings:** Click **Save current settings in flash**, or confirm that **Send Config** writes the configuration to flash. This preserves the settings across battery changes.
 
+## Project Plan
+
+**Goal:** 9 Mija sensors (8 indoor, 1 outdoor) → ESP32 → Supabase → GitHub Pages page showing an interpolated colormap of the flat.
+
+**Architecture**
+- ESP32 (ESPHome) reads sensors over passive BLE and posts to Supabase every 1 minute.
+- Supabase stores raw readings. The ESP32 uses an insert-only anon key (row-level security).
+- A GitHub Action runs about every 15 minutes, reads Supabase with a service-role key from GitHub Secrets, and publishes JSON and a static page to GitHub Pages.
+
+**Retention**
+- Raw 1-minute readings for the past month.
+- After that, 30-minute averages. Long-term storage is still to be decided.
+
+**Views**
+- Rolling 2-day and 10-day history.
+- Interpolated colormap over the floor plan. The outdoor sensor is excluded from the indoor interpolation.
+
+**Privacy:** the published site is public. Don't publish MAC addresses, keys, or tokens.
+
+**Files**
+- [supabase/schema.sql](supabase/schema.sql): readings table and policies
+- [esphome/mija-sensor.yaml](esphome/mija-sensor.yaml): ESP32 config (copy `esphome/secrets.yaml.example` to `esphome/secrets.yaml`)
+
+**Status**
+- [x] Supabase schema
+- [x] ESPHome config for one sensor
+- [ ] Flash ESP32 and verify rows in Supabase
+- [ ] Add the other 8 sensors
+- [ ] 30-minute rollup job
+- [ ] GitHub Action and Pages deployment
+- [ ] Colormap page
+
 
 
 
