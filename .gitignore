@@ -1,0 +1,6 @@
+# ESPHome secrets (Wi-Fi, API keys, sensor MACs)
+esphome/secrets.yaml
+.esphome/
+
+# macOS
+.DS_Store

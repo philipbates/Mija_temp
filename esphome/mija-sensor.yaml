@@ -1,0 +1,71 @@
+# ESP32 bridge: reads one Mija (ATC/PVVX) sensor over BLE and posts 1-minute
+# readings to Supabase. Add more sensors by repeating the "sensor:" block.
+
+substitutions:
+  node_name: mija-bridge
+
+esphome:
+  name: ${node_name}
+  friendly_name: Mija bridge
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: false
+
+# Passive listening: the sensors broadcast, the ESP32 only receives.
+sensor:
+  - platform: atc_mithermometer
+    mac_address: !secret sensor_salon_mac
+    id: salon_mithermometer
+    temperature:
+      id: salon_temp
+      name: "Salón temperature"
+    humidity:
+      id: salon_hum
+      name: "Salón humidity"
+    battery_level:
+      id: salon_battery
+      name: "Salón battery"
+
+http_request:
+  useragent: esphome
+  timeout: 10s
+  verify_ssl: true
+
+interval:
+  - interval: 1min
+    then:
+      - if:
+          condition:
+            lambda: 'return !std::isnan(id(salon_temp).state);'
+          then:
+            - http_request.post:
+                url: !secret supabase_readings_url
+                request_headers:
+                  apikey: !secret supabase_publishable_key
+                  Content-Type: application/json
+                  Prefer: return=minimal
+                json:
+                  sensor: "salon"
+                  temp: !lambda 'return id(salon_temp).state;'
+                  hum: !lambda 'return id(salon_hum).state;'
+                  battery: !lambda 'return (int) id(salon_battery).state;'
