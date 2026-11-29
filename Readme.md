@@ -80,7 +80,7 @@ The version 59 firmware works successfully.
 **Architecture**
 - ESP32 (ESPHome) reads sensors over passive BLE and posts to Supabase every 1 minute.
 - Supabase stores raw readings. The ESP32 uses an insert-only anon key (row-level security).
-- A GitHub Action runs about every 15 minutes, reads Supabase with a service-role key from GitHub Secrets, and publishes JSON and a static page to GitHub Pages.
+- A GitHub Action runs about every 15 minutes, reads Supabase with a secret key (or legacy service-role key) from GitHub Secrets, and publishes JSON and a static page to GitHub Pages. Set repository secrets `SUPABASE_URL` and `SUPABASE_SECRET_KEY` to the project URL and its secret key.
 
 **Retention**
 - Raw 1-minute readings for the past month.

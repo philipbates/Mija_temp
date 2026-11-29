@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Export bucketed sensor averages from Supabase to static JSON for the Pages site.
 
-Needs SUPABASE_URL and SUPABASE_SERVICE_KEY (secret key, sent in the apikey and Authorization headers).
+Needs SUPABASE_URL and SUPABASE_SERVICE_KEY (secret key or legacy service-role JWT).
 Uses the Python standard library only.
 """
 
@@ -28,6 +28,8 @@ def export_window(base_url, key, bucket_minutes, since):
             "Content-Type": "application/json",
         },
     )
+    if key.startswith("sb_secret_"):
+        request.remove_header("Authorization")
     with urllib.request.urlopen(request, timeout=60) as response:
         return json.load(response)
 
