@@ -25,5 +25,6 @@ as $$
   ) b;
 $$;
 
+grant select on public.readings to service_role;
 revoke execute on function public.export_window(int, timestamptz) from public, anon, authenticated;
 grant execute on function public.export_window(int, timestamptz) to service_role;
