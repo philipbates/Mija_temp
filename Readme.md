@@ -93,17 +93,75 @@ The version 59 firmware works successfully.
 **Privacy:** the published site is public. Don't publish MAC addresses, keys, or tokens.
 
 **Files**
-- [supabase/schema.sql](supabase/schema.sql): readings table and policies
-- [esphome/mija-sensor.yaml](esphome/mija-sensor.yaml): ESP32 config (copy `esphome/secrets.yaml.example` to `esphome/secrets.yaml`)
+- [supabase/schema.sql](supabase/schema.sql): `public.readings` table, `(sensor, ts)` index, and insert-only RLS policies for `anon`
+- [supabase/export.sql](supabase/export.sql): `public.export_window` RPC function and `service_role` grants
+- [esphome/mija-sensor.yaml](esphome/mija-sensor.yaml): ESP32 passive BLE bridge config
+- [esphome/secrets.yaml.example](esphome/secrets.yaml.example): template for `esphome/secrets.yaml` (git-ignored)
+- [scripts/export_readings.py](scripts/export_readings.py): stdlib Python script exporting `2d.json`, `10d.json`, and `30d.json`
+- [web/index.html](web/index.html): static `uPlot` dashboard (dataset, zoom, metric, and pan controls)
+- [.github/workflows/publish-site.yml](.github/workflows/publish-site.yml): scheduled (every 15 min) export and GitHub Pages deployment
+- `Alió13 (2).pdf`: flat floor plan for the planned 2D colormap
+
+## Setup & Deployment Notes
+
+### 1. Supabase Setup
+
+1. Run [supabase/schema.sql](supabase/schema.sql) in the **Supabase SQL Editor**:
+   - Creates `public.readings (id, sensor, ts, temp, hum, battery)` with an index on `(sensor, ts)`.
+   - Enables Row Level Security (RLS) so the `anon` / publishable key can **only `INSERT`** (cannot `SELECT`, `UPDATE`, or `DELETE`).
+2. Run [supabase/export.sql](supabase/export.sql) in the **Supabase SQL Editor**:
+   - Creates `public.export_window(bucket_minutes int, since_ts timestamptz)` using `date_bin` to aggregate averages (`temp`, `hum`, `battery`) per sensor and return a single `jsonb` array (avoiding PostgREST's default 1,000-row response cap).
+   - Grants `SELECT` on `public.readings` and `EXECUTE` on `public.export_window` to `service_role`, and revokes execution from `public`, `anon`, and `authenticated`.
+
+#### API Keys Gotcha (`sb_publishable_*` / `sb_secret_*` vs legacy JWTs)
+- Supabase's newer `sb_publishable_...` and `sb_secret_...` keys are **opaque API keys, not JWTs**.
+- Send them in the `apikey` header **only**. Passing `sb_secret_...` in `Authorization: Bearer` causes PostgREST to try parsing it as a JWT and fail with **`HTTP 401 Unauthorized`**.
+- [esphome/mija-sensor.yaml](esphome/mija-sensor.yaml) sends only `apikey: !secret supabase_publishable_key`.
+- [scripts/export_readings.py](scripts/export_readings.py) automatically omits `Authorization: Bearer` when the key starts with `sb_`, while still sending it if a legacy `service_role` JWT (`eyJ...`) is used.
+
+### 2. ESP32 Bridge & Adding Sensors
+
+1. Copy [esphome/secrets.yaml.example](esphome/secrets.yaml.example) to `esphome/secrets.yaml` and fill in:
+   - `wifi_ssid`, `wifi_password`, `api_encryption_key`, `ota_password`
+   - `supabase_readings_url`: `https://<project-ref>.supabase.co/rest/v1/readings`
+   - `supabase_publishable_key`: `sb_publishable_...` from **Supabase → Project Settings → API Keys**
+   - `sensor_<name>_mac`: sensor MAC address in uppercase with colons (e.g. `A4:C1:38:00:00:00`)
+2. To add another un-flashed sensor:
+   - Flash and configure it using the **Flashing Notes** and **PVVX/ATC1441 Sensor Configuration** steps above, and note its MAC address.
+   - Add `sensor_<name>_mac` to `esphome/secrets.yaml`.
+   - In [esphome/mija-sensor.yaml](esphome/mija-sensor.yaml):
+     - Duplicate the `platform: atc_mithermometer` block under `sensor:` with unique `id`s and `name`s.
+     - Duplicate the `if` + `http_request.post` block under `interval:` with the new sensor's `id`s and `root["sensor"] = "<name>";`.
+   - Reflash/OTA the ESP32. No changes are needed in SQL, Python, or HTML—the export and chart group by `sensor` dynamically.
+
+### 3. GitHub Actions & Pages
+
+1. In GitHub **Settings → Secrets and variables → Actions**, add:
+   - `SUPABASE_URL`: `https://<project-ref>.supabase.co` (base project URL, without `/rest/v1/readings`)
+   - `SUPABASE_SECRET_KEY`: `sb_secret_...` from **Supabase → Project Settings → API Keys**
+2. In GitHub **Settings → Pages**, set **Source** to **GitHub Actions**.
+3. [.github/workflows/publish-site.yml](.github/workflows/publish-site.yml) runs every 15 minutes (`*/15 * * * *`), on manual `workflow_dispatch`, and on pushes to `main` touching `web/**`, `scripts/**`, or the workflow file itself.
+4. [scripts/export_readings.py](scripts/export_readings.py) writes three static datasets into `site/data/`:
+   - `2d.json`: 1-minute buckets over 2 days
+   - `10d.json`: 10-minute buckets over 10 days
+   - `30d.json`: 30-minute buckets over 30 days
+5. [web/index.html](web/index.html) loads `uPlot` (`1.6.31`), pivots the JSON rows into per-sensor time series, and provides dataset (`2 d` / `10 d` / `30 d`), zoom (`6 h` / `1 d` / `2 d` / `10 d` / `All`), metric (`Temperature` / `Humidity`), and pan-slider controls.
+
+#### Troubleshooting Actions Failures
+- **`HTTP 401 Unauthorized`**: Usually caused by either sending `sb_secret_...` in `Authorization: Bearer` (fixed in [scripts/export_readings.py](scripts/export_readings.py)) or a missing/empty `SUPABASE_SECRET_KEY` / `SUPABASE_URL` GitHub secret.
+- **`HTTP 403 Forbidden: permission denied for table readings`**: Run `grant select on public.readings to service_role;` (included in [supabase/export.sql](supabase/export.sql)) in the Supabase SQL Editor.
 
 **Status**
-- [x] Supabase schema
-- [x] ESPHome config for one sensor
+- [x] Supabase schema (`readings` table + insert-only RLS)
+- [x] Supabase export RPC (`export_window`) and `service_role` grants
+- [x] ESPHome config for one sensor (`salon`)
+- [x] Static JSON export script (`scripts/export_readings.py`)
+- [x] GitHub Action and Pages deployment (`publish-site.yml`)
+- [x] Historical line-chart page (`web/index.html`)
 - [ ] Flash ESP32 and verify rows in Supabase
 - [ ] Add the other 8 sensors
-- [ ] 30-minute rollup job
-- [ ] GitHub Action and Pages deployment
-- [ ] Colormap page
+- [ ] 30-minute rollup / retention job
+- [ ] 2D floor-plan colormap page
 
 
 
