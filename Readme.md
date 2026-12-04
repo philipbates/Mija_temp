@@ -13,7 +13,45 @@ I previously tried setting this up but did not document the process clearly. Thi
 
 ## Bluetooth Keys and Tokens
 
-I extracted the Bluetooth keys and tokens with Xiaomi Cloud Tokens Extractor by Piotr Machowski.
+I extracted the Bluetooth keys and tokens with Xiaomi Cloud Tokens Extractor by Piotr Machowski:
+
+```bash
+bash <(curl -L https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor/raw/master/run.sh)
+```
+
+If setting up the Python virtual environment manually:
+
+```bash
+cd token_extractor
+python3 -m venv venv
+```
+
+> **Verification:** Running `ls` shows a new `venv` folder alongside `token_extractor.py` and `requirements.txt`.
+
+Activate the virtual environment:
+
+```bash
+source venv/bin/activate
+```
+
+> **Verification:** Your terminal prompt now starts with `(venv)`.
+
+Install the dependencies and run the script:
+
+```bash
+pip install -r requirements.txt
+python3 token_extractor.py
+```
+
+> **Verification:** The packages install without the externally-managed error, and the script prompts you for your Xiaomi Cloud credentials.
+
+Exit the virtual environment when finished:
+
+```bash
+deactivate
+```
+
+> **Verification:** The `(venv)` prefix disappears from your terminal prompt.
 
 Example extractor output:
 
@@ -78,12 +116,12 @@ The version 59 firmware works successfully.
 **Goal:** 9 Mija sensors (8 indoor, 1 outdoor) → ESP32 → Supabase → GitHub Pages page showing an interpolated colormap of the flat.
 
 **Architecture**
-- ESP32 (ESPHome) reads sensors over passive BLE and posts to Supabase every 1 minute.
+- ESP32 (ESPHome) reads sensors over passive BLE and posts to Supabase every 10 minutes.
 - Supabase stores raw readings. The ESP32 uses an insert-only anon key (row-level security).
 - A GitHub Action runs about every 15 minutes, reads Supabase with a service-role key from GitHub Secrets, and publishes JSON and a static page to GitHub Pages.
 
 **Retention**
-- Raw 1-minute readings for the past month.
+- Raw 10-minute readings for the past month.
 - After that, 30-minute averages. Long-term storage is still to be decided.
 
 **Views**
@@ -128,10 +166,48 @@ The version 59 firmware works successfully.
    - `sensor_<name>_mac`: sensor MAC address in uppercase with colons (e.g. `A4:C1:38:00:00:00`)
 2. To add another un-flashed sensor:
    - Flash and configure it using the **Flashing Notes** and **PVVX/ATC1441 Sensor Configuration** steps above, and note its MAC address.
-   - Add `sensor_<name>_mac` to `esphome/secrets.yaml`.
-   - In [esphome/mija-sensor.yaml](esphome/mija-sensor.yaml):
-     - Duplicate the `platform: atc_mithermometer` block under `sensor:` with unique `id`s and `name`s.
-     - Duplicate the `if` + `http_request.post` block under `interval:` with the new sensor's `id`s and `root["sensor"] = "<name>";`.
+   - Add its MAC to `esphome/secrets.yaml`:
+
+     ```yaml
+     sensor_kitchen_mac: "A4:C1:38:11:22:33"
+     ```
+
+   - In [esphome/mija-sensor.yaml](esphome/mija-sensor.yaml), add matching entries under `sensor:` and `interval:`:
+
+     ```yaml
+     sensor:
+       - platform: atc_mithermometer
+         mac_address: !secret sensor_kitchen_mac
+         id: kitchen_mithermometer
+         temperature:
+           id: kitchen_temp
+           name: "Kitchen temperature"
+         humidity:
+           id: kitchen_hum
+           name: "Kitchen humidity"
+         battery_level:
+           id: kitchen_battery
+           name: "Kitchen battery"
+     ```
+
+     ```yaml
+           - if:
+               condition:
+                 lambda: 'return !std::isnan(id(kitchen_temp).state);'
+               then:
+                 - http_request.post:
+                     url: !secret supabase_readings_url
+                     request_headers:
+                       apikey: !secret supabase_publishable_key
+                       Content-Type: application/json
+                       Prefer: return=minimal
+                     json: !lambda |-
+                       root["sensor"] = "kitchen";
+                       root["temp"] = id(kitchen_temp).state;
+                       root["hum"] = id(kitchen_hum).state;
+                       root["battery"] = (int) id(kitchen_battery).state;
+     ```
+
    - Reflash/OTA the ESP32. No changes are needed in SQL, Python, or HTML—the export and chart group by `sensor` dynamically.
 
 ### 3. GitHub Actions & Pages
@@ -142,14 +218,18 @@ The version 59 firmware works successfully.
 2. In GitHub **Settings → Pages**, set **Source** to **GitHub Actions**.
 3. [.github/workflows/publish-site.yml](.github/workflows/publish-site.yml) runs every 15 minutes (`*/15 * * * *`), on manual `workflow_dispatch`, and on pushes to `main` touching `web/**`, `scripts/**`, or the workflow file itself.
 4. [scripts/export_readings.py](scripts/export_readings.py) writes three static datasets into `site/data/`:
-   - `2d.json`: 1-minute buckets over 2 days
+   - `2d.json`: 10-minute buckets over 2 days
    - `10d.json`: 10-minute buckets over 10 days
    - `30d.json`: 30-minute buckets over 30 days
 5. [web/index.html](web/index.html) loads `uPlot` (`1.6.31`), pivots the JSON rows into per-sensor time series, and provides dataset (`2 d` / `10 d` / `30 d`), zoom (`6 h` / `1 d` / `2 d` / `10 d` / `All`), metric (`Temperature` / `Humidity`), and pan-slider controls.
 
 #### Troubleshooting Actions Failures
 - **`HTTP 401 Unauthorized`**: Usually caused by either sending `sb_secret_...` in `Authorization: Bearer` (fixed in [scripts/export_readings.py](scripts/export_readings.py)) or a missing/empty `SUPABASE_SECRET_KEY` / `SUPABASE_URL` GitHub secret.
-- **`HTTP 403 Forbidden: permission denied for table readings`**: Run `grant select on public.readings to service_role;` (included in [supabase/export.sql](supabase/export.sql)) in the Supabase SQL Editor.
+- **`HTTP 403 Forbidden: permission denied for table readings`**: Run the grant (included in [supabase/export.sql](supabase/export.sql)) in the Supabase SQL Editor:
+
+  ```sql
+  grant select on public.readings to service_role;
+  ```
 
 **Status**
 - [x] Supabase schema (`readings` table + insert-only RLS)
@@ -162,9 +242,3 @@ The version 59 firmware works successfully.
 - [ ] Add the other 8 sensors
 - [ ] 30-minute rollup / retention job
 - [ ] 2D floor-plan colormap page
-
-
-
-
-
-   

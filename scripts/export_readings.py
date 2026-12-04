@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 
 # name -> (bucket size in minutes, history in days)
-WINDOWS = {"2d": (1, 2), "10d": (10, 10), "30d": (30, 30)}
+WINDOWS = {"2d": (10, 2), "10d": (10, 10), "30d": (30, 30)}
 OUT_DIR = pathlib.Path("site/data")
 
 

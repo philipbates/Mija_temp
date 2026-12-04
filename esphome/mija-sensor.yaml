@@ -1,4 +1,4 @@
-# ESP32 bridge: reads one Mija (ATC/PVVX) sensor over BLE and posts 1-minute
+# ESP32 bridge: reads one Mija (ATC/PVVX) sensor over BLE and posts 10-minute
 # readings to Supabase. Add more sensors by repeating the "sensor:" block.
 
 substitutions:
@@ -46,13 +46,26 @@ sensor:
       id: salon_battery
       name: "Salón battery"
 
+  - platform: atc_mithermometer
+    mac_address: !secret sensor_kitchen_mac
+    id: kitchen_mithermometer
+    temperature:
+      id: kitchen_temp
+      name: "Kitchen temperature"
+    humidity:
+      id: kitchen_hum
+      name: "Kitchen humidity"
+    battery_level:
+      id: kitchen_battery
+      name: "Kitchen battery"
+
 http_request:
   useragent: esphome
   timeout: 10s
   verify_ssl: true
 
 interval:
-  - interval: 1min
+  - interval: 10min
     then:
       - if:
           condition:
@@ -69,3 +82,18 @@ interval:
                   root["temp"] = id(salon_temp).state;
                   root["hum"] = id(salon_hum).state;
                   root["battery"] = (int) id(salon_battery).state;
+      - if:
+          condition:
+            lambda: 'return !std::isnan(id(kitchen_temp).state);'
+          then:
+            - http_request.post:
+                url: !secret supabase_readings_url
+                request_headers:
+                  apikey: !secret supabase_publishable_key
+                  Content-Type: application/json
+                  Prefer: return=minimal
+                json: !lambda |-
+                  root["sensor"] = "kitchen";
+                  root["temp"] = id(kitchen_temp).state;
+                  root["hum"] = id(kitchen_hum).state;
+                  root["battery"] = (int) id(kitchen_battery).state;
