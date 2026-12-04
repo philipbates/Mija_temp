@@ -59,6 +59,19 @@ sensor:
       id: kitchen_battery
       name: "Kitchen battery"
 
+  - platform: atc_mithermometer
+    mac_address: !secret sensor_outside_mac
+    id: outside_mithermometer
+    temperature:
+      id: outside_temp
+      name: "Outside temperature"
+    humidity:
+      id: outside_hum
+      name: "Outside humidity"
+    battery_level:
+      id: outside_battery
+      name: "Outside battery"
+
 http_request:
   useragent: esphome
   timeout: 10s
@@ -86,6 +99,7 @@ interval:
           condition:
             lambda: 'return !std::isnan(id(kitchen_temp).state);'
           then:
+            - delay: 2s
             - http_request.post:
                 url: !secret supabase_readings_url
                 request_headers:
@@ -97,3 +111,19 @@ interval:
                   root["temp"] = id(kitchen_temp).state;
                   root["hum"] = id(kitchen_hum).state;
                   root["battery"] = (int) id(kitchen_battery).state;
+      - if:
+          condition:
+            lambda: 'return !std::isnan(id(outside_temp).state);'
+          then:
+            - delay: 2s
+            - http_request.post:
+                url: !secret supabase_readings_url
+                request_headers:
+                  apikey: !secret supabase_publishable_key
+                  Content-Type: application/json
+                  Prefer: return=minimal
+                json: !lambda |-
+                  root["sensor"] = "outside";
+                  root["temp"] = id(outside_temp).state;
+                  root["hum"] = id(outside_hum).state;
+                  root["battery"] = (int) id(outside_battery).state;
