@@ -11,6 +11,7 @@
     .bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
     button { padding: 6px 10px; border: 1px solid #888; border-radius: 6px; background: #fff; font-size: 14px; }
     button.on { background: #333; color: #fff; }
+    #chart { touch-action: none; }
     #pan { display: block; width: 85%; margin: 8px auto; }
     #status { font-size: 13px; color: #555; }
   </style>
@@ -23,9 +24,9 @@
   <p id="status"></p>
   <script>
     const ZOOMS = {
-      "6 h":  { span: 6 * 3600,     file: "data/2d.json" },
+      "12 h": { span: 12 * 3600,    file: "data/2d.json" },
       "1 d":  { span: 86400,        file: "data/2d.json" },
-      "2 d":  { span: 2 * 86400,    file: "data/2d.json" },
+      "5 d":  { span: 5 * 86400,    file: "data/5d.json" },
       "10 d": { span: 10 * 86400,   file: "data/10d.json" },
       "30 d": { span: 30 * 86400,   file: "data/30d.json" },
       "All":  { span: Infinity,     file: "data/30d.json" },
@@ -35,7 +36,8 @@
     const CHART_HEIGHT = 380;
     const LAT = 41.3, LON = 1.3; // Approximate coordinates for sunrise/sunset shading
 
-    const state = { zoom: "1 d", metric: "Temperature", pan: 1000 };
+    const state = { zoom: "1 d", metric: "Temperature" };
+    let view = null; // { min, max } in Unix seconds
     const cache = {};
     let plot = null;
     let times = [];
@@ -60,8 +62,9 @@
     }
 
     function change(update) {
-      Object.assign(state, update, { pan: 1000 });
-      $("pan").value = 1000;
+      const zoomChanged = update.zoom && update.zoom !== state.zoom;
+      Object.assign(state, update);
+      if (zoomChanged) view = null;
       drawControls();
       render();
     }
@@ -83,13 +86,34 @@
       return { times: ts, sensors, data: [ts, ...columns] };
     }
 
-    // Visible window: `span` seconds wide, positioned by pan (0 = oldest, 1000 = latest).
-    function viewRange(ts, span, pan) {
-      const first = ts[0], last = ts[ts.length - 1];
-      const width = Math.min(span, last - first);
-      const maxStart = last - width;
-      const min = first + (maxStart - first) * pan / 1000;
+    const extent = () => [times[0], times[times.length - 1]];
+
+    // Default window: latest `span` seconds.
+    function defaultView(span) {
+      const [first, last] = extent();
+      return { min: Math.max(first, last - span), max: last };
+    }
+
+    // Clamp a window to the data extent, keeping its width where possible.
+    function clampView(min, max) {
+      const [first, last] = extent();
+      const width = Math.min(max - min, last - first);
+      min = Math.min(Math.max(min, first), last - width);
       return { min, max: min + width };
+    }
+
+    function applyView(v) {
+      view = clampView(v.min, v.max);
+      plot.setScale("x", view);
+      syncSlider();
+    }
+
+    function syncSlider() {
+      const [first, last] = extent();
+      const room = (last - first) - (view.max - view.min);
+      const pan = $("pan");
+      pan.disabled = room <= 1;
+      pan.value = room <= 1 ? 1000 : Math.round((view.min - first) / room * 1000);
     }
 
     // Approximate UTC sunrise/sunset (Unix seconds) for UTC day index `dayIdx`.
@@ -144,7 +168,8 @@
       $("status").textContent =
         `Updated ${ds.generated} UTC · ${pivoted.sensors.length} sensors · ${ds.bucket_minutes}-min averages`;
 
-      const range = viewRange(times, zoom.span, state.pan);
+      view = view ? clampView(view.min, view.max) : defaultView(zoom.span);
+      const range = view;
       const opts = {
         width: $("chart").clientWidth,
         height: CHART_HEIGHT,
@@ -153,19 +178,70 @@
         series: [{}, ...pivoted.sensors.map((s, i) => ({
           label: s, stroke: COLORS[i % COLORS.length], width: 1.5,
         }))],
-        cursor: { drag: { x: true, y: false } },
+        cursor: { drag: { x: false, y: false } },
         hooks: { drawClear: [drawNightBands] },
       };
       if (plot) plot.destroy();
       plot = new uPlot(opts, pivoted.data, $("chart"));
+      syncSlider();
     }
 
     $("pan").oninput = e => {
-      state.pan = Number(e.target.value);
       if (!plot) return;
-      const range = viewRange(times, ZOOMS[state.zoom].span, state.pan);
-      plot.setScale("x", { min: range.min, max: range.max });
+      const [first, last] = extent();
+      const width = view.max - view.min;
+      const min = first + ((last - first) - width) * Number(e.target.value) / 1000;
+      applyView({ min, max: min + width });
     };
+
+    // Touch/mouse: one pointer drags to pan, two pointers pinch to zoom.
+    const pointers = new Map();
+    let gesture = null;
+    const chartEl = $("chart");
+
+    chartEl.addEventListener("pointerdown", e => {
+      if (!plot) return;
+      pointers.set(e.pointerId, e);
+      chartEl.setPointerCapture(e.pointerId);
+      startGesture();
+    });
+    chartEl.addEventListener("pointermove", e => {
+      if (!plot || !pointers.has(e.pointerId) || !gesture) return;
+      pointers.set(e.pointerId, e);
+      const pts = [...pointers.values()];
+      const rect = plot.over.getBoundingClientRect();
+      if (pts.length >= 2) {
+        const dist = Math.max(10, Math.abs(pts[0].clientX - pts[1].clientX));
+        const mid = (pts[0].clientX + pts[1].clientX) / 2;
+        const width = gesture.width * gesture.dist / dist;
+        const frac = Math.min(1, Math.max(0, (mid - rect.left) / rect.width));
+        const anchor = gesture.min + gesture.width * gesture.frac;
+        const min = anchor - width * frac;
+        applyView({ min, max: min + width });
+      } else {
+        const dx = pts[0].clientX - gesture.x;
+        const dt = -dx / rect.width * gesture.width;
+        applyView({ min: gesture.min + dt, max: gesture.min + dt + gesture.width });
+      }
+    });
+    function endPointer(e) {
+      pointers.delete(e.pointerId);
+      startGesture();
+    }
+    chartEl.addEventListener("pointerup", endPointer);
+    chartEl.addEventListener("pointercancel", endPointer);
+
+    function startGesture() {
+      if (!plot || !view || pointers.size === 0) { gesture = null; return; }
+      const pts = [...pointers.values()];
+      const rect = plot.over.getBoundingClientRect();
+      gesture = { min: view.min, width: view.max - view.min, x: pts[0].clientX };
+      if (pts.length >= 2) {
+        gesture.dist = Math.max(10, Math.abs(pts[0].clientX - pts[1].clientX));
+        const mid = (pts[0].clientX + pts[1].clientX) / 2;
+        gesture.frac = Math.min(1, Math.max(0, (mid - rect.left) / rect.width));
+      }
+    }
 
     window.addEventListener("resize", () => {
       if (plot) plot.setSize({ width: $("chart").clientWidth, height: CHART_HEIGHT });
