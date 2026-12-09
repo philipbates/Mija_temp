@@ -116,12 +116,12 @@ The version 59 firmware works successfully.
 **Goal:** 9 Mija sensors (8 indoor, 1 outdoor) → ESP32 → Supabase → GitHub Pages page showing an interpolated colormap of the flat.
 
 **Architecture**
-- ESP32 (ESPHome) reads sensors over passive BLE and posts to Supabase every 10 minutes.
+- ESP32 (ESPHome) listens to sensor broadcasts over passive BLE, averages them, and posts to Supabase every 7 minutes.
 - Supabase stores raw readings. The ESP32 uses an insert-only anon key (row-level security).
 - A GitHub Action runs about every 15 minutes, reads Supabase with a service-role key from GitHub Secrets, and publishes JSON and a static page to GitHub Pages.
 
 **Retention**
-- Raw 10-minute readings for the past month.
+- Raw 7-minute readings for the past month.
 - After that, 30-minute averages. Long-term storage is still to be decided.
 
 **Views**
@@ -172,41 +172,78 @@ The version 59 firmware works successfully.
      sensor_kitchen_mac: "A4:C1:38:11:22:33"
      ```
 
-   - In [esphome/mija-sensor.yaml](esphome/mija-sensor.yaml), add matching entries under `sensor:` and `interval:`:
+   - In [esphome/mija-sensor.yaml](esphome/mija-sensor.yaml), add matching entries in four places:
+     1. Four accumulator globals under `globals:` (sums are reset after each post):
 
-     ```yaml
-     sensor:
-       - platform: atc_mithermometer
-         mac_address: !secret sensor_kitchen_mac
-         id: kitchen_mithermometer
-         temperature:
-           id: kitchen_temp
-           name: "Kitchen temperature"
-         humidity:
-           id: kitchen_hum
-           name: "Kitchen humidity"
-         battery_level:
-           id: kitchen_battery
-           name: "Kitchen battery"
-     ```
+        ```yaml
+        - id: kitchen_sum_temp
+          type: float
+          restore_value: no
+          initial_value: '0'
+        - id: kitchen_sum_hum
+          type: float
+          restore_value: no
+          initial_value: '0'
+        - id: kitchen_sum_batt
+          type: float
+          restore_value: no
+          initial_value: '0'
+        - id: kitchen_samples
+          type: int
+          restore_value: no
+          initial_value: '0'
+        ```
 
-     ```yaml
-           - if:
-               condition:
-                 lambda: 'return !std::isnan(id(kitchen_temp).state);'
-               then:
-                 - http_request.post:
-                     url: !secret supabase_readings_url
-                     request_headers:
-                       apikey: !secret supabase_publishable_key
-                       Content-Type: application/json
-                       Prefer: return=minimal
-                     json: !lambda |-
-                       root["sensor"] = "kitchen";
-                       root["temp"] = id(kitchen_temp).state;
-                       root["hum"] = id(kitchen_hum).state;
-                       root["battery"] = (int) id(kitchen_battery).state;
-     ```
+     2. A `sensor:` entry whose temperature, humidity and battery each have an `on_value` that adds to the sums (temperature also counts the sample):
+
+        ```yaml
+        sensor:
+          - platform: atc_mithermometer
+            mac_address: !secret sensor_kitchen_mac
+            id: kitchen_mithermometer
+            temperature:
+              id: kitchen_temp
+              name: "Kitchen temperature"
+              on_value:
+                then:
+                  - lambda: 'id(kitchen_sum_temp) += x; id(kitchen_samples) += 1;'
+            humidity:
+              id: kitchen_hum
+              name: "Kitchen humidity"
+              on_value:
+                then:
+                  - lambda: 'id(kitchen_sum_hum) += x;'
+            battery_level:
+              id: kitchen_battery
+              name: "Kitchen battery"
+              on_value:
+                then:
+                  - lambda: 'id(kitchen_sum_batt) += x;'
+        ```
+
+     3. A block in the `publish_readings` script that posts the mean and resets the sums. It skips the post and logs a WARN if no packets arrived in the window:
+
+        ```yaml
+        - if:
+            condition:
+              lambda: 'return id(kitchen_samples) > 0;'
+            then:
+              - script.execute:
+                  id: post_reading
+                  sensor_name: "kitchen"
+                  temp: !lambda 'return id(kitchen_sum_temp) / id(kitchen_samples);'
+                  hum: !lambda 'return id(kitchen_sum_hum) / id(kitchen_samples);'
+                  battery: !lambda 'return (int) (id(kitchen_sum_batt) / id(kitchen_samples) + 0.5f);'
+                  attempt: 1
+              - lambda: 'id(kitchen_sum_temp) = 0; id(kitchen_sum_hum) = 0; id(kitchen_sum_batt) = 0; id(kitchen_samples) = 0;'
+            else:
+              - logger.log:
+                  level: WARN
+                  tag: mija
+                  format: "No kitchen packets in the last 7 min"
+        ```
+
+     4. Recheck the config with `esphome config esphome/mija-sensor.yaml`.
 
    - Reflash/OTA the ESP32. No changes are needed in SQL, Python, or HTML—the export and chart group by `sensor` dynamically.
 
@@ -218,8 +255,8 @@ The version 59 firmware works successfully.
 2. In GitHub **Settings → Pages**, set **Source** to **GitHub Actions**.
 3. [.github/workflows/publish-site.yml](.github/workflows/publish-site.yml) runs every 15 minutes (`*/15 * * * *`), on manual `workflow_dispatch`, and on pushes to `main` touching `web/**`, `scripts/**`, or the workflow file itself.
 4. [scripts/export_readings.py](scripts/export_readings.py) writes three static datasets into `site/data/`:
-   - `2d.json`: 10-minute buckets over 2 days
-   - `10d.json`: 10-minute buckets over 10 days
+   - `2d.json`: 7-minute buckets over 2 days
+   - `10d.json`: 7-minute buckets over 10 days
    - `30d.json`: 30-minute buckets over 30 days
 5. [web/index.html](web/index.html) loads `uPlot` (`1.6.31`), pivots the JSON rows into per-sensor time series, and provides dataset (`2 d` / `10 d` / `30 d`), zoom (`6 h` / `1 d` / `2 d` / `10 d` / `All`), metric (`Temperature` / `Humidity`), and pan-slider controls.
 

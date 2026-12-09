@@ -1,5 +1,5 @@
-# ESP32 bridge: reads one Mija (ATC/PVVX) sensor over BLE and posts 10-minute
-# readings to Supabase. Add more sensors by repeating the "sensor:" block.
+# ESP32 bridge: reads Mija (ATC/PVVX) sensors over BLE and posts 7-minute
+# averages to Supabase. Add more sensors by repeating the "sensor:" block.
 
 substitutions:
   node_name: mija-bridge
@@ -14,6 +14,7 @@ esp32:
     type: esp-idf
 
 logger:
+  level: INFO
 
 api:
   encryption:
@@ -31,6 +32,57 @@ esp32_ble_tracker:
   scan_parameters:
     active: false
 
+globals:
+  # Running sums of every packet received since the last post, per sensor
+  - id: salon_sum_temp
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: salon_sum_hum
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: salon_sum_batt
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: salon_samples
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: kitchen_sum_temp
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: kitchen_sum_hum
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: kitchen_sum_batt
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: kitchen_samples
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: outside_sum_temp
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: outside_sum_hum
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: outside_sum_batt
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: outside_samples
+    type: int
+    restore_value: no
+    initial_value: '0'
+
 # Passive listening: the sensors broadcast, the ESP32 only receives.
 sensor:
   - platform: atc_mithermometer
@@ -39,12 +91,21 @@ sensor:
     temperature:
       id: salon_temp
       name: "Salón temperature"
+      on_value:
+        then:
+          - lambda: 'id(salon_sum_temp) += x; id(salon_samples) += 1;'
     humidity:
       id: salon_hum
       name: "Salón humidity"
+      on_value:
+        then:
+          - lambda: 'id(salon_sum_hum) += x;'
     battery_level:
       id: salon_battery
       name: "Salón battery"
+      on_value:
+        then:
+          - lambda: 'id(salon_sum_batt) += x;'
 
   - platform: atc_mithermometer
     mac_address: !secret sensor_kitchen_mac
@@ -52,12 +113,21 @@ sensor:
     temperature:
       id: kitchen_temp
       name: "Kitchen temperature"
+      on_value:
+        then:
+          - lambda: 'id(kitchen_sum_temp) += x; id(kitchen_samples) += 1;'
     humidity:
       id: kitchen_hum
       name: "Kitchen humidity"
+      on_value:
+        then:
+          - lambda: 'id(kitchen_sum_hum) += x;'
     battery_level:
       id: kitchen_battery
       name: "Kitchen battery"
+      on_value:
+        then:
+          - lambda: 'id(kitchen_sum_batt) += x;'
 
   - platform: atc_mithermometer
     mac_address: !secret sensor_outside_mac
@@ -65,12 +135,21 @@ sensor:
     temperature:
       id: outside_temp
       name: "Outside temperature"
+      on_value:
+        then:
+          - lambda: 'id(outside_sum_temp) += x; id(outside_samples) += 1;'
     humidity:
       id: outside_hum
       name: "Outside humidity"
+      on_value:
+        then:
+          - lambda: 'id(outside_sum_hum) += x;'
     battery_level:
       id: outside_battery
       name: "Outside battery"
+      on_value:
+        then:
+          - lambda: 'id(outside_sum_batt) += x;'
 
 http_request:
   useragent: esphome
@@ -78,52 +157,136 @@ http_request:
   verify_ssl: true
 
 interval:
-  - interval: 10min
+  - interval: 7min
+    then:
+      - script.execute: publish_readings
+
+script:
+  # Posts each sensor's mean over the last 7 min, then resets its sums.
+  # A sensor with no packets in the window is logged and skipped.
+  - id: publish_readings
     then:
       - if:
           condition:
-            lambda: 'return !std::isnan(id(salon_temp).state);'
+            lambda: 'return id(salon_samples) > 0;'
           then:
-            - http_request.post:
-                url: !secret supabase_readings_url
-                request_headers:
-                  apikey: !secret supabase_publishable_key
-                  Content-Type: application/json
-                  Prefer: return=minimal
-                json: !lambda |-
-                  root["sensor"] = "salon";
-                  root["temp"] = id(salon_temp).state;
-                  root["hum"] = id(salon_hum).state;
-                  root["battery"] = (int) id(salon_battery).state;
+            - script.execute:
+                id: post_reading
+                sensor_name: "salon"
+                temp: !lambda 'return id(salon_sum_temp) / id(salon_samples);'
+                hum: !lambda 'return id(salon_sum_hum) / id(salon_samples);'
+                battery: !lambda 'return (int) (id(salon_sum_batt) / id(salon_samples) + 0.5f);'
+                attempt: 1
+            - lambda: 'id(salon_sum_temp) = 0; id(salon_sum_hum) = 0; id(salon_sum_batt) = 0; id(salon_samples) = 0;'
+          else:
+            - logger.log:
+                level: WARN
+                tag: mija
+                format: "No salon packets in the last 7 min"
       - if:
           condition:
-            lambda: 'return !std::isnan(id(kitchen_temp).state);'
+            lambda: 'return id(kitchen_samples) > 0;'
           then:
-            - delay: 2s
-            - http_request.post:
-                url: !secret supabase_readings_url
-                request_headers:
-                  apikey: !secret supabase_publishable_key
-                  Content-Type: application/json
-                  Prefer: return=minimal
-                json: !lambda |-
-                  root["sensor"] = "kitchen";
-                  root["temp"] = id(kitchen_temp).state;
-                  root["hum"] = id(kitchen_hum).state;
-                  root["battery"] = (int) id(kitchen_battery).state;
+            - script.execute:
+                id: post_reading
+                sensor_name: "kitchen"
+                temp: !lambda 'return id(kitchen_sum_temp) / id(kitchen_samples);'
+                hum: !lambda 'return id(kitchen_sum_hum) / id(kitchen_samples);'
+                battery: !lambda 'return (int) (id(kitchen_sum_batt) / id(kitchen_samples) + 0.5f);'
+                attempt: 1
+            - lambda: 'id(kitchen_sum_temp) = 0; id(kitchen_sum_hum) = 0; id(kitchen_sum_batt) = 0; id(kitchen_samples) = 0;'
+          else:
+            - logger.log:
+                level: WARN
+                tag: mija
+                format: "No kitchen packets in the last 7 min"
       - if:
           condition:
-            lambda: 'return !std::isnan(id(outside_temp).state);'
+            lambda: 'return id(outside_samples) > 0;'
           then:
-            - delay: 2s
-            - http_request.post:
-                url: !secret supabase_readings_url
-                request_headers:
-                  apikey: !secret supabase_publishable_key
-                  Content-Type: application/json
-                  Prefer: return=minimal
-                json: !lambda |-
-                  root["sensor"] = "outside";
-                  root["temp"] = id(outside_temp).state;
-                  root["hum"] = id(outside_hum).state;
-                  root["battery"] = (int) id(outside_battery).state;
+            - script.execute:
+                id: post_reading
+                sensor_name: "outside"
+                temp: !lambda 'return id(outside_sum_temp) / id(outside_samples);'
+                hum: !lambda 'return id(outside_sum_hum) / id(outside_samples);'
+                battery: !lambda 'return (int) (id(outside_sum_batt) / id(outside_samples) + 0.5f);'
+                attempt: 1
+            - lambda: 'id(outside_sum_temp) = 0; id(outside_sum_hum) = 0; id(outside_sum_batt) = 0; id(outside_samples) = 0;'
+          else:
+            - logger.log:
+                level: WARN
+                tag: mija
+                format: "No outside packets in the last 7 min"
+
+  # Posts one reading; retries up to 3 attempts on transport errors or non-2xx responses.
+  - id: post_reading
+    mode: queued
+    parameters:
+      sensor_name: std::string
+      temp: float
+      hum: float
+      battery: int
+      attempt: int
+    then:
+      - if:
+          condition:
+            lambda: 'return attempt > 1;'
+          then:
+            - delay: 5s
+      - http_request.post:
+          url: !secret supabase_readings_url
+          request_headers:
+            apikey: !secret supabase_publishable_key
+            Content-Type: application/json
+            Prefer: return=minimal
+          json: !lambda |-
+            root["sensor"] = sensor_name;
+            root["temp"] = temp;
+            root["hum"] = hum;
+            root["battery"] = battery;
+          on_response:
+            then:
+              - if:
+                  condition:
+                    lambda: 'return response->status_code / 100 != 2;'
+                  then:
+                    - logger.log:
+                        level: WARN
+                        tag: mija
+                        format: "POST %s attempt %d failed: HTTP %d"
+                        args: ['sensor_name.c_str()', 'attempt', 'response->status_code']
+                    - if:
+                        condition:
+                          lambda: 'return attempt < 3;'
+                        then:
+                          - script.execute:
+                              id: post_reading
+                              sensor_name: !lambda 'return sensor_name;'
+                              temp: !lambda 'return temp;'
+                              hum: !lambda 'return hum;'
+                              battery: !lambda 'return battery;'
+                              attempt: !lambda 'return attempt + 1;'
+                  else:
+                    - logger.log:
+                        level: INFO
+                        tag: mija
+                        format: "POST %s ok on attempt %d"
+                        args: ['sensor_name.c_str()', 'attempt']
+          on_error:
+            then:
+              - logger.log:
+                  level: WARN
+                  tag: mija
+                  format: "POST %s attempt %d: connection error"
+                  args: ['sensor_name.c_str()', 'attempt']
+              - if:
+                  condition:
+                    lambda: 'return attempt < 3;'
+                  then:
+                    - script.execute:
+                        id: post_reading
+                        sensor_name: !lambda 'return sensor_name;'
+                        temp: !lambda 'return temp;'
+                        hum: !lambda 'return hum;'
+                        battery: !lambda 'return battery;'
+                        attempt: !lambda 'return attempt + 1;'
