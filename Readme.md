@@ -118,7 +118,7 @@ The version 59 firmware works successfully.
 **Architecture**
 - ESP32 (ESPHome) listens to sensor broadcasts over passive BLE, averages them, and posts to Supabase every 7 minutes.
 - Supabase stores raw readings. The ESP32 uses an insert-only anon key (row-level security).
-- A GitHub Action runs about every 15 minutes, reads Supabase with a service-role key from GitHub Secrets, and publishes JSON and a static page to GitHub Pages.
+- A GitHub Action runs about every 5 minutes, reads Supabase with a service-role key from GitHub Secrets, and publishes JSON and a static page to GitHub Pages.
 
 **Retention**
 - Raw 7-minute readings for the past month.
@@ -253,7 +253,7 @@ The version 59 firmware works successfully.
    - `SUPABASE_URL`: `https://<project-ref>.supabase.co` (base project URL, without `/rest/v1/readings`)
    - `SUPABASE_SECRET_KEY`: `sb_secret_...` from **Supabase → Project Settings → API Keys**
 2. In GitHub **Settings → Pages**, set **Source** to **GitHub Actions**.
-3. [.github/workflows/publish-site.yml](.github/workflows/publish-site.yml) runs every 15 minutes (`*/15 * * * *`), on manual `workflow_dispatch`, and on pushes to `main` touching `web/**`, `scripts/**`, or the workflow file itself.
+3. [.github/workflows/publish-site.yml](.github/workflows/publish-site.yml) runs every 5 minutes (`*/5 * * * *`), on manual `workflow_dispatch`, and on pushes to `main` touching `web/**`, `scripts/**`, or the workflow file itself.
 4. [scripts/export_readings.py](scripts/export_readings.py) writes three static datasets into `site/data/`:
    - `2d.json`: 7-minute buckets over 2 days
    - `10d.json`: 7-minute buckets over 10 days
