@@ -82,6 +82,54 @@ globals:
     type: int
     restore_value: no
     initial_value: '0'
+  - id: bedroom_sum_temp
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: bedroom_sum_hum
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: bedroom_sum_batt
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: bedroom_samples
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: bathroom_sum_temp
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: bathroom_sum_hum
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: bathroom_sum_batt
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: bathroom_samples
+    type: int
+    restore_value: no
+    initial_value: '0'
+  - id: study_sum_temp
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: study_sum_hum
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: study_sum_batt
+    type: float
+    restore_value: no
+    initial_value: '0'
+  - id: study_samples
+    type: int
+    restore_value: no
+    initial_value: '0'
 
 # Passive listening: the sensors broadcast, the ESP32 only receives.
 sensor:
@@ -151,6 +199,72 @@ sensor:
         then:
           - lambda: 'id(outside_sum_batt) += x;'
 
+  - platform: atc_mithermometer
+    mac_address: !secret sensor_bedroom_mac
+    id: bedroom_mithermometer
+    temperature:
+      id: bedroom_temp
+      name: "PM Bedroom temperature"
+      on_value:
+        then:
+          - lambda: 'id(bedroom_sum_temp) += x; id(bedroom_samples) += 1;'
+    humidity:
+      id: bedroom_hum
+      name: "PM Bedroom humidity"
+      on_value:
+        then:
+          - lambda: 'id(bedroom_sum_hum) += x;'
+    battery_level:
+      id: bedroom_battery
+      name: "PM Bedroom battery"
+      on_value:
+        then:
+          - lambda: 'id(bedroom_sum_batt) += x;'
+
+  - platform: atc_mithermometer
+    mac_address: !secret sensor_bathroom_mac
+    id: bathroom_mithermometer
+    temperature:
+      id: bathroom_temp
+      name: "A Bedroom temperature"
+      on_value:
+        then:
+          - lambda: 'id(bathroom_sum_temp) += x; id(bathroom_samples) += 1;'
+    humidity:
+      id: bathroom_hum
+      name: "A Bedroom humidity"
+      on_value:
+        then:
+          - lambda: 'id(bathroom_sum_hum) += x;'
+    battery_level:
+      id: bathroom_battery
+      name: "A Bedroom battery"
+      on_value:
+        then:
+          - lambda: 'id(bathroom_sum_batt) += x;'
+
+  - platform: atc_mithermometer
+    mac_address: !secret sensor_study_mac
+    id: study_mithermometer
+    temperature:
+      id: study_temp
+      name: "Z Bedroom temperature"
+      on_value:
+        then:
+          - lambda: 'id(study_sum_temp) += x; id(study_samples) += 1;'
+    humidity:
+      id: study_hum
+      name: "Z Bedroom humidity"
+      on_value:
+        then:
+          - lambda: 'id(study_sum_hum) += x;'
+    battery_level:
+      id: study_battery
+      name: "Z Bedroom battery"
+      on_value:
+        then:
+          - lambda: 'id(study_sum_batt) += x;'
+
 http_request:
   useragent: esphome
   timeout: 10s
@@ -162,70 +276,42 @@ interval:
       - script.execute: publish_readings
 
 script:
-  # Posts each sensor's mean over the last 7 min, then resets its sums.
-  # A sensor with no packets in the window is logged and skipped.
+  # Posts every sensor with packets in the last 7 min in one request (a JSON array),
+  # then resets their sums. Sensors with no packets in the window are logged and skipped.
   - id: publish_readings
     then:
-      - if:
-          condition:
-            lambda: 'return id(salon_samples) > 0;'
-          then:
-            - script.execute:
-                id: post_reading
-                sensor_name: "salon"
-                temp: !lambda 'return id(salon_sum_temp) / id(salon_samples);'
-                hum: !lambda 'return id(salon_sum_hum) / id(salon_samples);'
-                battery: !lambda 'return (int) (id(salon_sum_batt) / id(salon_samples) + 0.5f);'
-                attempt: 1
-            - lambda: 'id(salon_sum_temp) = 0; id(salon_sum_hum) = 0; id(salon_sum_batt) = 0; id(salon_samples) = 0;'
-          else:
-            - logger.log:
-                level: WARN
-                tag: mija
-                format: "No salon packets in the last 7 min"
-      - if:
-          condition:
-            lambda: 'return id(kitchen_samples) > 0;'
-          then:
-            - script.execute:
-                id: post_reading
-                sensor_name: "kitchen"
-                temp: !lambda 'return id(kitchen_sum_temp) / id(kitchen_samples);'
-                hum: !lambda 'return id(kitchen_sum_hum) / id(kitchen_samples);'
-                battery: !lambda 'return (int) (id(kitchen_sum_batt) / id(kitchen_samples) + 0.5f);'
-                attempt: 1
-            - lambda: 'id(kitchen_sum_temp) = 0; id(kitchen_sum_hum) = 0; id(kitchen_sum_batt) = 0; id(kitchen_samples) = 0;'
-          else:
-            - logger.log:
-                level: WARN
-                tag: mija
-                format: "No kitchen packets in the last 7 min"
-      - if:
-          condition:
-            lambda: 'return id(outside_samples) > 0;'
-          then:
-            - script.execute:
-                id: post_reading
-                sensor_name: "outside"
-                temp: !lambda 'return id(outside_sum_temp) / id(outside_samples);'
-                hum: !lambda 'return id(outside_sum_hum) / id(outside_samples);'
-                battery: !lambda 'return (int) (id(outside_sum_batt) / id(outside_samples) + 0.5f);'
-                attempt: 1
-            - lambda: 'id(outside_sum_temp) = 0; id(outside_sum_hum) = 0; id(outside_sum_batt) = 0; id(outside_samples) = 0;'
-          else:
-            - logger.log:
-                level: WARN
-                tag: mija
-                format: "No outside packets in the last 7 min"
+      - lambda: |-
+          std::string body = "[";
+          auto add = [&](const char *name, float &sum_temp, float &sum_hum, float &sum_batt, int &samples) {
+            if (samples <= 0) {
+              ESP_LOGW("mija", "No %s packets in the last 7 min", name);
+              return;
+            }
+            char entry[160];
+            snprintf(entry, sizeof(entry),
+                     "%s{\"sensor\":\"%s\",\"temp\":%.2f,\"hum\":%.2f,\"battery\":%d}",
+                     body.size() > 1 ? "," : "", name,
+                     sum_temp / samples, sum_hum / samples,
+                     (int) (sum_batt / samples + 0.5f));
+            body += entry;
+            sum_temp = 0; sum_hum = 0; sum_batt = 0; samples = 0;
+          };
+          add("salon", id(salon_sum_temp), id(salon_sum_hum), id(salon_sum_batt), id(salon_samples));
+          add("kitchen", id(kitchen_sum_temp), id(kitchen_sum_hum), id(kitchen_sum_batt), id(kitchen_samples));
+          add("outside", id(outside_sum_temp), id(outside_sum_hum), id(outside_sum_batt), id(outside_samples));
+          add("PM Bedroom", id(bedroom_sum_temp), id(bedroom_sum_hum), id(bedroom_sum_batt), id(bedroom_samples));
+          add("A Bedroom", id(bathroom_sum_temp), id(bathroom_sum_hum), id(bathroom_sum_batt), id(bathroom_samples));
+          add("Z Bedroom", id(study_sum_temp), id(study_sum_hum), id(study_sum_batt), id(study_samples));
+          if (body.size() > 1) {
+            body += "]";
+            id(post_reading).execute(body, 1);
+          }
 
-  # Posts one reading; retries up to 3 attempts on transport errors or non-2xx responses.
+  # Posts one batch; retries up to 3 attempts on transport errors or non-2xx responses.
   - id: post_reading
     mode: queued
     parameters:
-      sensor_name: std::string
-      temp: float
-      hum: float
-      battery: int
+      payload: std::string
       attempt: int
     then:
       - if:
@@ -239,11 +325,7 @@ script:
             apikey: !secret supabase_publishable_key
             Content-Type: application/json
             Prefer: return=minimal
-          json: !lambda |-
-            root["sensor"] = sensor_name;
-            root["temp"] = temp;
-            root["hum"] = hum;
-            root["battery"] = battery;
+          body: !lambda 'return payload;'
           on_response:
             then:
               - if:
@@ -253,40 +335,34 @@ script:
                     - logger.log:
                         level: WARN
                         tag: mija
-                        format: "POST %s attempt %d failed: HTTP %d"
-                        args: ['sensor_name.c_str()', 'attempt', 'response->status_code']
+                        format: "POST attempt %d failed: HTTP %d"
+                        args: ['attempt', 'response->status_code']
                     - if:
                         condition:
                           lambda: 'return attempt < 3;'
                         then:
                           - script.execute:
                               id: post_reading
-                              sensor_name: !lambda 'return sensor_name;'
-                              temp: !lambda 'return temp;'
-                              hum: !lambda 'return hum;'
-                              battery: !lambda 'return battery;'
+                              payload: !lambda 'return payload;'
                               attempt: !lambda 'return attempt + 1;'
                   else:
                     - logger.log:
                         level: INFO
                         tag: mija
-                        format: "POST %s ok on attempt %d"
-                        args: ['sensor_name.c_str()', 'attempt']
+                        format: "POST ok on attempt %d"
+                        args: ['attempt']
           on_error:
             then:
               - logger.log:
                   level: WARN
                   tag: mija
-                  format: "POST %s attempt %d: connection error"
-                  args: ['sensor_name.c_str()', 'attempt']
+                  format: "POST attempt %d: connection error"
+                  args: ['attempt']
               - if:
                   condition:
                     lambda: 'return attempt < 3;'
                   then:
                     - script.execute:
                         id: post_reading
-                        sensor_name: !lambda 'return sensor_name;'
-                        temp: !lambda 'return temp;'
-                        hum: !lambda 'return hum;'
-                        battery: !lambda 'return battery;'
+                        payload: !lambda 'return payload;'
                         attempt: !lambda 'return attempt + 1;'
