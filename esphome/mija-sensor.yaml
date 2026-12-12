@@ -200,7 +200,7 @@ sensor:
           - lambda: 'id(outside_sum_batt) += x;'
 
   - platform: atc_mithermometer
-    mac_address: !secret sensor_bedroom_mac
+    mac_address: !secret sensor_pm_bedroom_mac
     id: bedroom_mithermometer
     temperature:
       id: bedroom_temp
@@ -222,7 +222,7 @@ sensor:
           - lambda: 'id(bedroom_sum_batt) += x;'
 
   - platform: atc_mithermometer
-    mac_address: !secret sensor_bathroom_mac
+    mac_address: !secret sensor_a_bedroom_mac
     id: bathroom_mithermometer
     temperature:
       id: bathroom_temp
@@ -244,7 +244,7 @@ sensor:
           - lambda: 'id(bathroom_sum_batt) += x;'
 
   - platform: atc_mithermometer
-    mac_address: !secret sensor_study_mac
+    mac_address: !secret sensor_z_bedroom_mac
     id: study_mithermometer
     temperature:
       id: study_temp
